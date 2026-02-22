@@ -6,7 +6,7 @@
 import scrapy
 
 class SrealityItem(scrapy.Item):
-    id = scrapy.Field()
+    hash_id = scrapy.Field()
     name = scrapy.Field()
     labelsAll = scrapy.Field()
     exclusively_at_rk = scrapy.Field()

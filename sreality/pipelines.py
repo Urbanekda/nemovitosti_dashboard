@@ -6,6 +6,7 @@ from decouple import config
 from collections import defaultdict
 import logging
 import csv
+import json
 import os
 from datetime import datetime
 
@@ -119,7 +120,7 @@ class CountVerificationPipeline(BasePipeline):
 
 
 class PostgreSQLPipeline(BasePipeline):
-    """PostgreSQL pipeline with configurable host and proper error handling."""
+    """PostgreSQL pipeline that maps raw sreality API responses to flat DB columns."""
 
     def open_spider(self, spider):
         import psycopg2
@@ -142,41 +143,37 @@ class PostgreSQLPipeline(BasePipeline):
 
     def _create_table(self):
         self.cursor.execute("""
-            CREATE TABLE IF NOT EXISTS sreality(
-                id VARCHAR(255) PRIMARY KEY,
-                hash_id VARCHAR(255) UNIQUE,
-                name TEXT,
-                labelsAll TEXT,
-                exclusively_at_rk BOOLEAN,
-                category TEXT,
-                has_floor_plan BOOLEAN,
-                locality TEXT,
-                new BOOLEAN,
-                type TEXT,
-                price TEXT,
-                seo_category_main_cb TEXT,
-                seo_category_sub_cb TEXT,
-                seo_category_type_cb TEXT,
-                seo_locality TEXT,
-                price_czk_value_raw INTEGER,
-                price_czk_unit TEXT,
-                links_iterator_href TEXT,
-                links_self_href TEXT,
-                links_images TEXT[],
-                links_image_middle2 TEXT,
-                gps_lat FLOAT,
-                gps_lon FLOAT,
-                price_czk_alt_value_raw INTEGER,
-                price_czk_alt_unit TEXT,
-                embedded_company_url TEXT,
-                embedded_company_id TEXT,
-                embedded_company_name TEXT,
-                embedded_company_logo_small TEXT,
-                scraped_at TIMESTAMP DEFAULT NOW()
+            CREATE TABLE IF NOT EXISTS sreality (
+                hash_id               BIGINT  PRIMARY KEY,
+                name                  TEXT,
+                labels_all            TEXT,
+                exclusively_at_rk     BOOLEAN,
+                category              INTEGER,
+                has_floor_plan        BOOLEAN,
+                locality              TEXT,
+                is_new                BOOLEAN,
+                type                  INTEGER,
+                price                 BIGINT,
+                seo_category_main_cb  INTEGER,
+                seo_category_sub_cb   INTEGER,
+                seo_category_type_cb  INTEGER,
+                seo_locality          TEXT,
+                price_czk_value_raw   BIGINT,
+                price_czk_unit        TEXT,
+                price_czk_alt_value_raw FLOAT,
+                price_czk_alt_unit    TEXT,
+                links_iterator_href   TEXT,
+                links_self_href       TEXT,
+                links_images          TEXT[],
+                links_image_middle2   TEXT,
+                gps_lat               FLOAT,
+                gps_lon               FLOAT,
+                company_url           TEXT,
+                company_id            INTEGER,
+                company_name          TEXT,
+                company_logo_small    TEXT,
+                scraped_at            TIMESTAMP DEFAULT NOW()
             )
-        """)
-        self.cursor.execute("""
-            CREATE INDEX IF NOT EXISTS idx_sreality_hash_id ON sreality(hash_id)
         """)
         self.connection.commit()
 
@@ -188,30 +185,72 @@ class PostgreSQLPipeline(BasePipeline):
         except Exception as e:
             self.logger.error(f"Error closing PostgreSQL connection: {e}")
 
-    def process_item(self, item, spider):
-        adapter = ItemAdapter(item)
-        item_id = adapter.get('id')
-        hash_id = adapter.get('hash_id')
+    def _extract(self, estate):
+        """Flatten the nested API response into DB column values."""
+        seo = estate.get('seo') or {}
+        price_czk = estate.get('price_czk') or {}
+        price_czk_alt = price_czk.get('alt') or {}
+        links = estate.get('_links') or {}
+        gps = estate.get('gps') or {}
+        company = (estate.get('_embedded') or {}).get('company') or {}
 
-        if not item_id:
-            self.logger.warning("Item missing 'id' field, skipping")
+        images = [img['href'] for img in links.get('images', []) if img.get('href')]
+        image_middle2_list = links.get('image_middle2') or []
+        image_middle2 = image_middle2_list[0].get('href') if image_middle2_list else None
+
+        labels_all = estate.get('labelsAll')
+
+        return {
+            'hash_id':               estate.get('hash_id'),
+            'name':                  estate.get('name'),
+            'labels_all':            json.dumps(labels_all) if labels_all is not None else None,
+            'exclusively_at_rk':     bool(estate.get('exclusively_at_rk')),
+            'category':              estate.get('category'),
+            'has_floor_plan':        bool(estate.get('has_floor_plan')),
+            'locality':              estate.get('locality'),
+            'is_new':                estate.get('new'),
+            'type':                  estate.get('type'),
+            'price':                 estate.get('price'),
+            'seo_category_main_cb':  seo.get('category_main_cb'),
+            'seo_category_sub_cb':   seo.get('category_sub_cb'),
+            'seo_category_type_cb':  seo.get('category_type_cb'),
+            'seo_locality':          seo.get('locality'),
+            'price_czk_value_raw':   price_czk.get('value_raw'),
+            'price_czk_unit':        price_czk.get('unit'),
+            'price_czk_alt_value_raw': price_czk_alt.get('value_raw'),
+            'price_czk_alt_unit':    price_czk_alt.get('unit'),
+            'links_iterator_href':   (links.get('iterator') or {}).get('href'),
+            'links_self_href':       (links.get('self') or {}).get('href'),
+            'links_images':          images or None,
+            'links_image_middle2':   image_middle2,
+            'gps_lat':               gps.get('lat'),
+            'gps_lon':               gps.get('lon'),
+            'company_url':           company.get('url'),
+            'company_id':            company.get('id'),
+            'company_name':          company.get('name'),
+            'company_logo_small':    company.get('logo_small'),
+        }
+
+    def process_item(self, item, spider):
+        estate = ItemAdapter(item).asdict()
+        hash_id = estate.get('hash_id')
+
+        if not hash_id:
+            self.logger.warning("Item missing 'hash_id', skipping")
             return item
 
         try:
-            self.cursor.execute(
-                "SELECT 1 FROM sreality WHERE id = %s OR hash_id = %s",
-                (item_id, hash_id)
-            )
-            if self.cursor.fetchone():
-                return item
-
-            columns = list(adapter.keys())
-            values = [adapter.get(col) for col in columns]
+            row = self._extract(estate)
+            columns = list(row.keys())
             placeholders = ', '.join(['%s'] * len(columns))
             column_names = ', '.join(columns)
 
-            sql = f"INSERT INTO sreality ({column_names}) VALUES ({placeholders})"
-            self.cursor.execute(sql, values)
+            sql = (
+                f"INSERT INTO sreality ({column_names}) "
+                f"VALUES ({placeholders}) "
+                f"ON CONFLICT (hash_id) DO NOTHING"
+            )
+            self.cursor.execute(sql, [row[col] for col in columns])
             self.connection.commit()
 
         except self.psycopg2.Error as e:
