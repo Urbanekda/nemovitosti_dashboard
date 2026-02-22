@@ -55,7 +55,6 @@ cover/
 *.mo
 *.pot
 
-pgadmin
 
 # Django stuff:
 *.log
@@ -162,3 +161,6 @@ cython_debug/
 #  option (not recommended) you can uncomment the following to ignore the entire idea folder.
 #.idea/
 *.conf
+
+# Pgadmin
+pgadmin/
