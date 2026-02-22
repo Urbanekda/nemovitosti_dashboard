@@ -445,7 +445,7 @@ def transform_best_deals(df: pd.DataFrame, snapshot_date: date) -> pd.DataFrame:
     sale_df["rank_in_district"] = (
         sale_df.groupby(["city", "district"])["deal_score"]
         .rank(method="dense", ascending=False)
-        .astype(int)
+        .astype("Int64")
     )
 
     result = sale_df[
