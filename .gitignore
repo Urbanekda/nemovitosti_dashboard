@@ -55,7 +55,7 @@ cover/
 *.mo
 *.pot
 
-pgadmin/
+pgadmin
 
 # Django stuff:
 *.log
