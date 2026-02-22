@@ -94,7 +94,8 @@ ITEM_PIPELINES = {
     "sreality.pipelines.ValidationPipeline": 100,
     "sreality.pipelines.DeduplicationPipeline": 200,
     "sreality.pipelines.CountVerificationPipeline": 300,
-    "sreality.pipelines.CSVPipeline": 400,
+    #"sreality.pipelines.CSVPipeline": 400,
+    "sreality.pipelines.PostgreSQLPipeline": 400,
 }
 
 # ============================================
