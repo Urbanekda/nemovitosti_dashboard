@@ -19,6 +19,7 @@ In the final form, the silver table will contain the following cols:
  - district
  - street
  - disposition
+ - size
  - listing_type
  - listing_url
  - price

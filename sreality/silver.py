@@ -42,6 +42,7 @@ BASE_URL = "https://www.sreality.cz/detail"
 # --------------------------------------------------------------------------- #
 
 _DISPOSITION_RE = re.compile(r'\d+\+(?:kk|\d+)', re.IGNORECASE)
+_SIZE_RE = re.compile(r'(\d+)[\s\xa0]*m²')
 _LISTING_TYPES = ("Pronájem", "Prodej", "Aukce")
 
 _OKRES_RE = re.compile(r'^okres\s+', re.IGNORECASE)
@@ -49,17 +50,17 @@ _PRAHA_DISTRICT_RE = re.compile(r'^Praha\s+\d+', re.IGNORECASE)
 
 
 def parse_name(name: str) -> dict:
-    """Extract listing_type and disposition from the raw name string.
+    """Extract listing_type, disposition, and size (m²) from the raw name string.
 
     The name column uses non-breaking spaces (\\xa0) as separators.
 
     Examples:
-        "Pronájem bytu 1+1\\xa038\\xa0m²" -> {listing_type: "Pronájem", disposition: "1+1"}
-        "Pronájem  pokoje 20\\xa0m²"       -> {listing_type: "Pronájem", disposition: None}
-        "Prodej bytu atypické 130\\xa0m²"  -> {listing_type: "Prodej",   disposition: None}
+        "Pronájem bytu 1+1\\xa038\\xa0m²" -> {listing_type: "Pronájem", disposition: "1+1", size: 38}
+        "Pronájem  pokoje 20\\xa0m²"       -> {listing_type: "Pronájem", disposition: None, size: 20}
+        "Prodej bytu atypické 130\\xa0m²"  -> {listing_type: "Prodej",   disposition: None, size: 130}
     """
     if not name or not isinstance(name, str):
-        return {"listing_type": None, "disposition": None}
+        return {"listing_type": None, "disposition": None, "size": None}
 
     # Normalize non-breaking spaces to regular spaces
     normalized = name.replace("\xa0", " ").strip()
@@ -73,7 +74,10 @@ def parse_name(name: str) -> dict:
     match = _DISPOSITION_RE.search(normalized)
     disposition = match.group(0) if match else None
 
-    return {"listing_type": listing_type, "disposition": disposition}
+    size_match = _SIZE_RE.search(name)  # search original to handle \xa0 before m²
+    size = int(size_match.group(1)) if size_match else None
+
+    return {"listing_type": listing_type, "disposition": disposition, "size": size}
 
 
 def parse_locality(locality: str) -> dict:
@@ -175,6 +179,7 @@ def create_silver_table(conn) -> None:
             district     TEXT,
             street       TEXT,
             disposition  TEXT,
+            size         INTEGER,
             listing_type TEXT,
             listing_url  TEXT,
             price        NUMERIC,
@@ -262,6 +267,7 @@ def transform(df: pd.DataFrame) -> pd.DataFrame:
     parsed_name = df["name"].apply(parse_name).apply(pd.Series)
     df["listing_type"] = parsed_name["listing_type"]
     df["disposition"] = parsed_name["disposition"]
+    df["size"] = parsed_name["size"].astype("Int64")  # nullable integer
 
     # Parse locality → city, district, street
     parsed_loc = df["locality"].apply(parse_locality).apply(pd.Series)
@@ -290,7 +296,7 @@ def transform(df: pd.DataFrame) -> pd.DataFrame:
 
     # Select and order final silver columns
     silver_cols = [
-        "hash_id", "city", "district", "street", "disposition",
+        "hash_id", "city", "district", "street", "disposition", "size",
         "listing_type", "listing_url", "price", "price_unit",
         "gps_lat", "gps_lon", "company_name", "date_added",
     ]
@@ -316,8 +322,22 @@ def upsert_silver(df: pd.DataFrame, conn) -> None:
         f"ON CONFLICT (hash_id) DO NOTHING"
     )
 
+    def _native(v):
+        """Convert pandas/numpy scalars to Python built-ins for psycopg2."""
+        if v is pd.NA:
+            return None
+        try:
+            if pd.isna(v):
+                return None
+        except (TypeError, ValueError):
+            pass
+        # numpy scalars (int64, float64, …) expose .item() → Python built-in
+        if hasattr(v, "item"):
+            return v.item()
+        return v
+
     records = [
-        tuple(None if pd.isna(v) else v for v in row)
+        tuple(_native(v) for v in row)
         for row in df.itertuples(index=False, name=None)
     ]
 
