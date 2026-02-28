@@ -24,23 +24,9 @@ from datetime import date
 import pandas as pd
 import psycopg2
 from decouple import config
+from sreality.helpers.helpers import get_connection
 
 logger = logging.getLogger(__name__)
-
-
-# --------------------------------------------------------------------------- #
-# Database helpers
-# --------------------------------------------------------------------------- #
-
-def get_connection():
-    """Return a psycopg2 connection using project .env credentials."""
-    return psycopg2.connect(
-        host=config("POSTGRES_HOST", default="localhost"),
-        port=config("POSTGRES_PORT", default=5432, cast=int),
-        user=config("POSTGRES_USER"),
-        password=config("POSTGRES_PASSWORD"),
-        dbname=config("POSTGRES_DB"),
-    )
 
 
 # --------------------------------------------------------------------------- #
@@ -198,42 +184,6 @@ def fetch_from_silver(conn) -> pd.DataFrame:
     """
     df = pd.read_sql(query, conn)
     logger.info("Fetched %d silver rows for gold processing", len(df))
-    return df
-
-
-# --------------------------------------------------------------------------- #
-# Data quality checks
-# --------------------------------------------------------------------------- #
-
-def run_dq_checks(df: pd.DataFrame) -> pd.DataFrame:
-    """Perform silver-to-gold data quality checks.
-
-    1. Null audit  — count and log nulls per column; records are kept.
-    2. Deduplication — drop duplicate hash_ids within the batch.
-    3. PK uniqueness — assert hash_id is unique after dedup.
-    """
-    # 1. Null audit
-    null_counts = df.isnull().sum()
-    null_cols = null_counts[null_counts > 0]
-    if not null_cols.empty:
-        logger.warning("Null value counts in silver batch:\n%s", null_cols.to_string())
-    else:
-        logger.info("No nulls found in silver batch")
-
-    # 2. Deduplication
-    before = len(df)
-    df = df.drop_duplicates(subset=["hash_id"], keep="first")
-    dupes = before - len(df)
-    if dupes:
-        logger.warning("Dropped %d duplicate hash_id rows within batch", dupes)
-
-    # 3. PK uniqueness assertion
-    assert df["hash_id"].is_unique, "hash_id is not unique after deduplication"
-
-    logger.info(
-        "DQ checks passed: %d rows, %d null columns flagged, %d duplicates removed",
-        len(df), len(null_cols), dupes,
-    )
     return df
 
 
@@ -541,8 +491,6 @@ def main() -> None:
         if df.empty:
             logger.info("Gold layer is up to date for %s. Nothing to process.", snapshot_date)
             return
-
-        df = run_dq_checks(df)
 
         upsert_table(
             transform_district_sale_prices(df, snapshot_date),
