@@ -10,3 +10,6 @@ This historization will be implemented in the bronze table with raw data (sreali
 
 ## Gold layer and reporting upgrade
 Since our silver layer tables are now separated into sale and rental, we need to update our reporting tables to reflect that. For now we will only focus on sales listings, not rental.
+
+## Code base organization changes
+This code base is a little messy and could use with some refactoring/cleaning so as to follow best software development practices. Be careful with the reorganization and ensure that everything does not break in the process.

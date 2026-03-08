@@ -92,10 +92,10 @@ DEFAULT_REQUEST_HEADERS = {
 #   - PostgreSQLPipeline: Store in PostgreSQL (requires POSTGRES_* in .env)
 ITEM_PIPELINES = {
     "sreality.pipelines.ValidationPipeline": 100,
-    "sreality.pipelines.DeduplicationPipeline": 200,
-    "sreality.pipelines.CountVerificationPipeline": 300,
+    #"sreality.pipelines.DeduplicationPipeline": 200,
+    "sreality.pipelines.CountVerificationPipeline": 200,
     #"sreality.pipelines.CSVPipeline": 400,
-    "sreality.pipelines.PostgreSQLPipeline": 400,
+    "sreality.pipelines.PostgreSQLPipeline": 300,
 }
 
 # ============================================

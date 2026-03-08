@@ -9,31 +9,18 @@ Run from project root:
 """
 
 import logging
+import subprocess
+import sys
 
 import dash
 import dash_bootstrap_components as dbc
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
-import psycopg2
-from dash import Input, Output, callback, dash_table, dcc, html
-from decouple import config
+from dash import Input, Output, State, callback, dash_table, dcc, html
+from sreality.helpers.helpers import get_connection
 
 logger = logging.getLogger(__name__)
-
-# --------------------------------------------------------------------------- #
-# Database helpers
-# --------------------------------------------------------------------------- #
-
-def get_connection():
-    """Return a psycopg2 connection using project .env credentials."""
-    return psycopg2.connect(
-        host=config("POSTGRES_HOST", default="localhost"),
-        port=config("POSTGRES_PORT", default=5432, cast=int),
-        user=config("POSTGRES_USER"),
-        password=config("POSTGRES_PASSWORD"),
-        dbname=config("POSTGRES_DB"),
-    )
 
 
 def load_table(conn, table_name: str) -> pd.DataFrame:
@@ -140,20 +127,34 @@ app.layout = dbc.Container(
 
         # ── Header ──────────────────────────────────────────────────────────
         dbc.Row(
-            dbc.Col(
-                html.Div([
-                    html.H2(
-                        [html.I(className="bi bi-house-door-fill me-2"),
-                         "Sreality Market Dashboard"],
-                        className="mb-0 fw-bold",
-                    ),
-                    html.Small(
-                        f"Data snapshot: {_snap_date}",
-                        className="text-muted",
-                    ),
-                ]),
-                width=12,
-            ),
+            [
+                dbc.Col(
+                    html.Div([
+                        html.H2(
+                            [html.I(className="bi bi-house-door-fill me-2"),
+                             "Sreality Market Dashboard"],
+                            className="mb-0 fw-bold",
+                        ),
+                        html.Small(
+                            f"Data snapshot: {_snap_date}",
+                            className="text-muted",
+                        ),
+                    ]),
+                    width=8,
+                ),
+                dbc.Col(
+                    html.Div([
+                        dbc.Button(
+                            [html.I(className="bi bi-arrow-repeat me-2"), "Run Pipeline"],
+                            id="btn-run-pipeline",
+                            color="primary",
+                            className="mb-1",
+                        ),
+                        html.Div(id="pipeline-status-text", className="text-muted small"),
+                    ], className="text-end"),
+                    width=4,
+                ),
+            ],
             className="mb-4 mt-2",
         ),
 
@@ -704,6 +705,29 @@ def update_all(types, cities, price_range, price_type):
         best_records,
         all_records,
     )
+
+
+# --------------------------------------------------------------------------- #
+# Pipeline trigger callback
+# --------------------------------------------------------------------------- #
+
+@callback(
+    Output("pipeline-status-text", "children"),
+    Input("btn-run-pipeline", "n_clicks"),
+    prevent_initial_call=True,
+)
+def trigger_pipeline(n_clicks):
+    try:
+        subprocess.run(
+            [sys.executable, "-m", "sreality.orchestration"],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        return "Pipeline completed. Refresh the page to see updated data."
+    except subprocess.CalledProcessError as e:
+        logger.error("Pipeline failed: %s", e.stderr)
+        return f"Pipeline failed: {e.returncode}. Check server logs for details."
 
 
 # --------------------------------------------------------------------------- #

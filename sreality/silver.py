@@ -2,7 +2,12 @@
 Bronze-to-silver transformation for sreality listings.
 
 Reads new rows from the bronze `sreality` table, applies cleaning and
-enrichment, and writes results to the `s_listings` silver table.
+enrichment, and writes results to the `s_listings_sale` and
+`s_listings_rental` silver tables.
+
+SCD2 historization is propagated from bronze:
+- New active bronze rows are transformed and inserted with start_date/end_date.
+- Bronze rows expired today cause the corresponding silver rows to be closed out.
 
 Run from project root:
     python -m sreality.silver
@@ -193,17 +198,24 @@ def transform_rental(df: pd.DataFrame) -> pd.DataFrame:
     df["gps_lat"] = pd.to_numeric(df["gps_lat"], errors="coerce")
     df["gps_lon"] = pd.to_numeric(df["gps_lon"], errors="coerce")
 
+    # SCD2 columns
+    from datetime import date
+    df["start_date"] = date.today()
+    df["end_date"] = None
+
     # Select and order final silver columns
     silver_cols_rental = [
         "hash_id", "city", "district", "street", "disposition", "size",
         "listing_type", "listing_url", "price", "price_unit",
         "gps_lat", "gps_lon", "company_name", "date_added",
+        "start_date", "end_date",
     ]
 
     # Filter to only rental listings
     df = df[df["listing_type"] == "Pronájem"]
 
     return df[silver_cols_rental]
+
 
 def transform_sale(df: pd.DataFrame) -> pd.DataFrame:
     """Apply all silver-layer transformations and return the final DataFrame."""
@@ -238,11 +250,17 @@ def transform_sale(df: pd.DataFrame) -> pd.DataFrame:
     df["gps_lat"] = pd.to_numeric(df["gps_lat"], errors="coerce")
     df["gps_lon"] = pd.to_numeric(df["gps_lon"], errors="coerce")
 
+    # SCD2 columns
+    from datetime import date
+    df["start_date"] = date.today()
+    df["end_date"] = None
+
     # Select and order final silver columns
     silver_cols_sale = [
         "hash_id", "city", "district", "street", "disposition", "size",
         "listing_type", "listing_url", "price",
         "gps_lat", "gps_lon", "company_name", "date_added",
+        "start_date", "end_date",
     ]
 
     # Filter to only sales listings
@@ -263,14 +281,12 @@ def upsert_silver(table_name: str, df: pd.DataFrame, conn) -> None:
     cols = list(df.columns)
     col_sql = ", ".join(cols)
     placeholders = ", ".join(["%s"] * len(cols))
-    
-    # Insert into the appropriate silver table based on listing_type
-    
+
     sql = (
         f"INSERT INTO {table_name} ({col_sql}) "
         f"VALUES ({placeholders}) "
-        f"ON CONFLICT (hash_id) DO NOTHING"
-            )
+        f"ON CONFLICT (hash_id, start_date) DO NOTHING"
+    )
 
     def _native(v):
         """Convert pandas/numpy scalars to Python built-ins for psycopg2."""
@@ -294,7 +310,28 @@ def upsert_silver(table_name: str, df: pd.DataFrame, conn) -> None:
     with conn.cursor() as cur:
         cur.executemany(sql, records)
     conn.commit()
-    logger.info(f"Upserted %d rows into {table_name}", len(df))
+    logger.info("Upserted %d rows into %s", len(df), table_name)
+
+
+def expire_silver_records(conn, expired_hash_ids: list) -> None:
+    """Close out silver records for listings that are no longer active in bronze."""
+    if not expired_hash_ids:
+        return
+    with conn.cursor() as cur:
+        cur.execute(
+            "UPDATE s_listings_sale SET end_date = CURRENT_DATE "
+            "WHERE hash_id = ANY(%s) AND end_date IS NULL",
+            (expired_hash_ids,)
+        )
+        sale_expired = cur.rowcount
+        cur.execute(
+            "UPDATE s_listings_rental SET end_date = CURRENT_DATE "
+            "WHERE hash_id = ANY(%s) AND end_date IS NULL",
+            (expired_hash_ids,)
+        )
+        rental_expired = cur.rowcount
+    conn.commit()
+    logger.info("Expired %d sale and %d rental silver records", sale_expired, rental_expired)
 
 
 # --------------------------------------------------------------------------- #
@@ -318,12 +355,18 @@ def main() -> None:
             logger.info("Silver layer is up to date. Nothing to process.")
             return
 
-        df = run_dq_checks(df)
-        df_sale = remove_price_outliers(transform_sale(df))
-        df_rental = remove_price_outliers(transform_rental(df))
+        # Split into new records (to insert) and expired records (to close out)
+        df_new = df[df["action"] == "new"].drop(columns=["action"])
+        expired_ids = df[df["action"] == "expire"]["hash_id"].tolist()
 
-        upsert_silver("s_listings_sale", df_sale, conn)
-        upsert_silver("s_listings_rental", df_rental, conn)
+        if not df_new.empty:
+            df_new = run_dq_checks(df_new)
+            df_sale = remove_price_outliers(transform_sale(df_new))
+            df_rental = remove_price_outliers(transform_rental(df_new))
+            upsert_silver("s_listings_sale", df_sale, conn)
+            upsert_silver("s_listings_rental", df_rental, conn)
+
+        expire_silver_records(conn, expired_ids)
 
         logger.info("Silver layer run complete.")
     finally:

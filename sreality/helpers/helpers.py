@@ -24,7 +24,7 @@ def create_silver_table_sale(conn) -> None:
     """Create the s_listings_sale table if it does not already exist."""
     ddl = """
         CREATE TABLE IF NOT EXISTS s_listings_sale (
-            hash_id      BIGINT           PRIMARY KEY,
+            hash_id      BIGINT,
             city         TEXT,
             district     TEXT,
             street       TEXT,
@@ -36,19 +36,23 @@ def create_silver_table_sale(conn) -> None:
             gps_lat      DOUBLE PRECISION,
             gps_lon      DOUBLE PRECISION,
             company_name TEXT,
-            date_added   TIMESTAMP
+            date_added   TIMESTAMP,
+            start_date   DATE NOT NULL DEFAULT CURRENT_DATE,
+            end_date     DATE,
+            PRIMARY KEY (hash_id, start_date)
         )
     """
     with conn.cursor() as cur:
         cur.execute(ddl)
     conn.commit()
-    logger.info("Silver table s_listings ready")
+    logger.info("Silver table s_listings_sale ready")
+
 
 def create_silver_table_rental(conn) -> None:
     """Create the s_listings_rental table if it does not already exist."""
     ddl = """
         CREATE TABLE IF NOT EXISTS s_listings_rental (
-            hash_id      BIGINT           PRIMARY KEY,
+            hash_id      BIGINT,
             city         TEXT,
             district     TEXT,
             street       TEXT,
@@ -61,17 +65,27 @@ def create_silver_table_rental(conn) -> None:
             gps_lat      DOUBLE PRECISION,
             gps_lon      DOUBLE PRECISION,
             company_name TEXT,
-            date_added   TIMESTAMP
+            date_added   TIMESTAMP,
+            start_date   DATE NOT NULL DEFAULT CURRENT_DATE,
+            end_date     DATE,
+            PRIMARY KEY (hash_id, start_date)
         )
     """
     with conn.cursor() as cur:
         cur.execute(ddl)
     conn.commit()
-    logger.info("Silver table s_listings ready")
+    logger.info("Silver table s_listings_rental ready")
 
 
 def fetch_incremental(conn) -> pd.DataFrame:
-    """Read bronze rows whose hash_id is not yet present in s_listings."""
+    """Return bronze rows that need silver processing.
+
+    Returns two categories of rows identified by an 'action' column:
+    - 'new'    : active bronze records (end_date IS NULL) not yet in any active
+                 silver row — these should be transformed and inserted.
+    - 'expire' : bronze records expired today (end_date = CURRENT_DATE) that
+                 still have an active silver row — these should be closed out.
+    """
     query = """
         SELECT
             b.hash_id,
@@ -85,12 +99,50 @@ def fetch_incremental(conn) -> pd.DataFrame:
             b.scraped_at,
             b.seo_locality,
             b.seo_category_main_cb,
-            b.seo_category_type_cb
+            b.seo_category_type_cb,
+            'new' AS action
         FROM sreality b
-        LEFT JOIN s_listings s ON b.hash_id = s.hash_id
-        WHERE s.hash_id IS NULL
+        WHERE b.end_date IS NULL
+          AND NOT EXISTS (
+              SELECT 1 FROM s_listings_sale s
+              WHERE s.hash_id = b.hash_id AND s.end_date IS NULL
+          )
+          AND NOT EXISTS (
+              SELECT 1 FROM s_listings_rental r
+              WHERE r.hash_id = b.hash_id AND r.end_date IS NULL
+          )
+
+        UNION ALL
+
+        SELECT
+            b.hash_id,
+            b.locality,
+            b.name,
+            b.price_czk_value_raw,
+            b.price_czk_unit,
+            b.gps_lat,
+            b.gps_lon,
+            b.company_name,
+            b.scraped_at,
+            b.seo_locality,
+            b.seo_category_main_cb,
+            b.seo_category_type_cb,
+            'expire' AS action
+        FROM sreality b
+        WHERE b.end_date = CURRENT_DATE
+          AND (
+              EXISTS (
+                  SELECT 1 FROM s_listings_sale s
+                  WHERE s.hash_id = b.hash_id AND s.end_date IS NULL
+              )
+              OR EXISTS (
+                  SELECT 1 FROM s_listings_rental r
+                  WHERE r.hash_id = b.hash_id AND r.end_date IS NULL
+              )
+          )
     """
     df = pd.read_sql(query, conn)
-    logger.info("Fetched %d new bronze rows not yet in silver", len(df))
+    new_count = (df["action"] == "new").sum()
+    expire_count = (df["action"] == "expire").sum()
+    logger.info("Fetched %d new bronze rows and %d rows to expire", new_count, expire_count)
     return df
-

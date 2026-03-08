@@ -123,6 +123,7 @@ class PostgreSQLPipeline(BasePipeline):
     def open_spider(self, spider):
         import psycopg2
         self.psycopg2 = psycopg2
+        self.seen_hash_ids = []
 
         try:
             self.connection = psycopg2.connect(
@@ -142,7 +143,7 @@ class PostgreSQLPipeline(BasePipeline):
     def _create_table(self):
         self.cursor.execute("""
             CREATE TABLE IF NOT EXISTS sreality (
-                hash_id               BIGINT  PRIMARY KEY,
+                hash_id               BIGINT NOT NULL,
                 name                  TEXT,
                 labels_all            TEXT,
                 exclusively_at_rk     BOOLEAN,
@@ -170,13 +171,25 @@ class PostgreSQLPipeline(BasePipeline):
                 company_id            INTEGER,
                 company_name          TEXT,
                 company_logo_small    TEXT,
-                scraped_at            TIMESTAMP DEFAULT NOW()
+                scraped_at            TIMESTAMP DEFAULT NOW(),
+                start_date            DATE NOT NULL DEFAULT CURRENT_DATE,
+                end_date              DATE,
+                PRIMARY KEY (hash_id, start_date)
             )
         """)
         self.connection.commit()
 
     def close_spider(self, spider):
         try:
+            if self.seen_hash_ids:
+                self.cursor.execute(
+                    "UPDATE sreality SET end_date = CURRENT_DATE "
+                    "WHERE hash_id != ALL(%s) AND end_date IS NULL",
+                    (self.seen_hash_ids,)
+                )
+                expired = self.cursor.rowcount
+                self.connection.commit()
+                self.logger.info(f"SCD2: expired {expired} listings no longer present")
             self.cursor.close()
             self.connection.close()
             self.logger.info("PostgreSQL connection closed")
@@ -237,72 +250,29 @@ class PostgreSQLPipeline(BasePipeline):
             self.logger.warning("Item missing 'hash_id', skipping")
             return item
 
+        self.seen_hash_ids.append(hash_id)
+
         try:
             row = self._extract(estate)
             columns = list(row.keys())
-            placeholders = ', '.join(['%s'] * len(columns))
-            column_names = ', '.join(columns)
+            col_sql = ', '.join(columns)
+            value_placeholders = ', '.join(['%s'] * len(columns))
 
+            # SCD2: only insert if this listing is not already active (end_date IS NULL).
+            # If it reappears after expiry a new row is created with today's start_date.
             sql = (
-                f"INSERT INTO sreality ({column_names}) "
-                f"VALUES ({placeholders}) "
-                f"ON CONFLICT (hash_id) DO NOTHING"
+                f"INSERT INTO sreality ({col_sql}, start_date) "
+                f"SELECT {value_placeholders}, CURRENT_DATE "
+                f"WHERE NOT EXISTS ("
+                f"  SELECT 1 FROM sreality WHERE hash_id = %s AND end_date IS NULL"
+                f") "
+                f"ON CONFLICT (hash_id, start_date) DO NOTHING"
             )
-            self.cursor.execute(sql, [row[col] for col in columns])
+            self.cursor.execute(sql, [row[col] for col in columns] + [hash_id])
             self.connection.commit()
 
         except self.psycopg2.Error as e:
             self.connection.rollback()
-            self.process_exception(e, item)
-
-        return item
-
-
-class MongoDBPipeline(BasePipeline):
-    """MongoDB pipeline with proper hash_id handling."""
-
-    def open_spider(self, spider):
-        from pymongo import MongoClient, errors
-        self.errors = errors
-
-        uri = config('MONGO_URI')
-        try:
-            self.client = MongoClient(uri, serverSelectionTimeoutMS=5000)
-            self.client.server_info()
-            self.db = self.client['realestatecluster']
-            self.collection = self.db['sreality']
-            self.collection.create_index('hash_id', unique=True)
-            self.logger.info("MongoDB connection established")
-        except errors.ServerSelectionTimeoutError as e:
-            self.logger.error(f"Failed to connect to MongoDB: {e}")
-            raise
-
-    def close_spider(self, spider):
-        try:
-            self.client.close()
-            self.logger.info("MongoDB connection closed")
-        except Exception as e:
-            self.logger.error(f"Error closing MongoDB connection: {e}")
-
-    def process_item(self, item, spider):
-        adapter = ItemAdapter(item).asdict()
-
-        hash_id = adapter.get('hash_id')
-        if not hash_id:
-            self.logger.warning(f"Item missing hash_id: {adapter.get('id', 'unknown')}")
-            return item
-
-        try:
-            result = self.collection.update_one(
-                {'hash_id': hash_id},
-                {'$set': adapter},
-                upsert=True
-            )
-            if result.upserted_id:
-                self.logger.debug(f"Inserted: {hash_id}")
-            else:
-                self.logger.debug(f"Updated: {hash_id}")
-        except self.errors.PyMongoError as e:
             self.process_exception(e, item)
 
         return item

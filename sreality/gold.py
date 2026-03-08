@@ -156,10 +156,11 @@ def create_gold_tables(conn) -> None:
 # --------------------------------------------------------------------------- #
 
 def fetch_from_silver(conn) -> pd.DataFrame:
-    """Read silver rows not yet reflected in today's gold snapshot.
+    """Read active sale silver rows not yet reflected in today's gold snapshot.
 
-    Mirrors silver's fetch_incremental pattern: returns an empty DataFrame
-    when today's snapshot is already fully populated.
+    Only processes s_listings_sale (sales focus per reporting requirements).
+    Filters to currently active records (end_date IS NULL).
+    Returns an empty DataFrame when today's snapshot is already fully populated.
     """
     query = """
         SELECT
@@ -171,19 +172,19 @@ def fetch_from_silver(conn) -> pd.DataFrame:
             s.listing_type,
             s.listing_url,
             s.price,
-            s.price_unit,
             s.gps_lat,
             s.gps_lon,
             s.company_name,
             s.date_added
-        FROM s_listings s
-        WHERE NOT EXISTS (
-            SELECT 1 FROM g_district_stats g
-            WHERE g.snapshot_date = CURRENT_DATE
-        )
+        FROM s_listings_sale s
+        WHERE s.end_date IS NULL
+          AND NOT EXISTS (
+              SELECT 1 FROM g_district_stats g
+              WHERE g.snapshot_date = CURRENT_DATE
+          )
     """
     df = pd.read_sql(query, conn)
-    logger.info("Fetched %d silver rows for gold processing", len(df))
+    logger.info("Fetched %d active sale silver rows for gold processing", len(df))
     return df
 
 
