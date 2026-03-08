@@ -1,5 +1,3 @@
-# Professional pipelines with validation, deduplication, and error handling.
-
 from itemadapter import ItemAdapter
 from scrapy.exceptions import DropItem
 from decouple import config

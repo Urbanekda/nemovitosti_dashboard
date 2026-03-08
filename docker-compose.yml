@@ -20,3 +20,4 @@ services:
       - db
     volumes:
       - ./pgadmin:/var/lib/pgadmin
+  

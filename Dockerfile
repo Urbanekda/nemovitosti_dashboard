@@ -13,5 +13,6 @@ EXPOSE 5432
 # Add a VOLUME to allow backup of config, logs and databases
 VOLUME  ["/etc/postgresql", "/var/log/postgresql", "/var/lib/postgresql"]
 
+
 # Set the default command to run when starting the container
 CMD ["postgres"]

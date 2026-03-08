@@ -164,3 +164,4 @@ cython_debug/
 
 # Pgadmin
 pgadmin/
+.DS_Store
