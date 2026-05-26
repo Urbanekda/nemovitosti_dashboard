@@ -1,7 +1,9 @@
 import { useQuery } from '@tanstack/react-query'
 import {
   citiesQueryKey,
+  districtsQueryKey,
   fetchCities,
+  fetchDistricts,
   fetchPriceRange,
   priceRangeQueryKey,
 } from './api/queries'
@@ -26,12 +28,26 @@ export default function App() {
     staleTime: 5 * 60 * 1000,
   })
 
-  const { filters, setSelectedCities, setPricePerSqmRange } = useFilterState(priceRangeData)
+  const {
+    filters,
+    pricePerSqmRangeImmediate,
+    setSelectedCities,
+    setSelectedDistricts,
+    setPricePerSqmRange,
+  } = useFilterState(priceRangeData)
+
+  // Districts refetch automatically when city selection changes (key includes selectedCities)
+  const { data: districtsData } = useQuery({
+    queryKey: districtsQueryKey(filters.selectedCities),
+    queryFn: () => fetchDistricts(filters.selectedCities),
+    staleTime: 5 * 60 * 1000,
+  })
+
   const { data: listingsData, isLoading, isError } = useListings(filters)
 
   const listings = listingsData?.items ?? []
-  const quantiles = priceRangeData?.quantiles ?? []
   const cities = citiesData?.cities ?? []
+  const districts = districtsData?.districts ?? []
 
   return (
     <div className="h-screen flex flex-col bg-background text-text overflow-hidden">
@@ -44,7 +60,10 @@ export default function App() {
         cities={cities}
         selectedCities={filters.selectedCities}
         onCitiesChange={setSelectedCities}
-        priceRange={filters.pricePerSqmRange}
+        districts={districts}
+        selectedDistricts={filters.selectedDistricts}
+        onDistrictsChange={setSelectedDistricts}
+        priceRange={pricePerSqmRangeImmediate}
         globalMin={priceRangeData?.min_price_per_sqm ?? 0}
         globalMax={priceRangeData?.max_price_per_sqm ?? 0}
         onPriceRangeChange={setPricePerSqmRange}
@@ -55,30 +74,35 @@ export default function App() {
           failed to load data — is the API running?
         </div>
       ) : (
-        <div className="flex-1 grid grid-cols-1 lg:grid-cols-2 min-h-0" style={{ gap: '1px', background: '#1e1e1e' }}>
-          <SectionCard
-            title="Price Map"
-            caption="Color: green = cheap · red = expensive  ·  click a point for details"
-            className="min-h-0"
+        <div className="flex-1 min-h-0 overflow-y-auto lg:overflow-hidden">
+          <div
+            className="grid grid-cols-1 lg:grid-cols-2 lg:h-full"
+            style={{ gap: '1px', background: '#1e1e1e' }}
           >
-            {isLoading ? (
-              <div className="h-full bg-surface animate-pulse" />
-            ) : (
-              <ListingMap listings={listings} quantiles={quantiles} />
-            )}
-          </SectionCard>
+            <SectionCard
+              title="Price Map"
+              caption="Color: green = cheap · red = expensive (relative to current selection)"
+              className="h-[55vh] min-h-[350px] lg:h-full"
+            >
+              {isLoading ? (
+                <div className="h-full bg-surface animate-pulse" />
+              ) : (
+                <ListingMap listings={listings} />
+              )}
+            </SectionCard>
 
-          <SectionCard
-            title="Price / m² Distribution"
-            caption="Histogram of price per m² across filtered listings"
-            className="min-h-0"
-          >
-            {isLoading ? (
-              <div className="h-full bg-surface animate-pulse" />
-            ) : (
-              <PriceHistogram listings={listings} />
-            )}
-          </SectionCard>
+            <SectionCard
+              title="Price / m² Distribution"
+              caption="Histogram of price per m² across filtered listings"
+              className="h-[40vh] min-h-[280px] lg:h-full"
+            >
+              {isLoading ? (
+                <div className="h-full bg-surface animate-pulse" />
+              ) : (
+                <PriceHistogram listings={listings} />
+              )}
+            </SectionCard>
+          </div>
         </div>
       )}
     </div>

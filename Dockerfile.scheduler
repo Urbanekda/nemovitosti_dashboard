@@ -1,0 +1,15 @@
+FROM python:3.11-slim
+
+WORKDIR /app
+
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+# Scheduler needs the full package AND scrapy.cfg at the project root
+# so that `scrapy crawl sreality` resolves the spider correctly.
+COPY sreality/ ./sreality/
+COPY scrapy.cfg .
+
+ENV PYTHONUNBUFFERED=1
+
+CMD ["python", "-m", "sreality.scheduler"]

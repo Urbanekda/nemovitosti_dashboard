@@ -4,6 +4,9 @@ interface Props {
   cities: string[]
   selectedCities: string[]
   onCitiesChange: (cities: string[]) => void
+  districts: string[]
+  selectedDistricts: string[]
+  onDistrictsChange: (districts: string[]) => void
   priceRange: [number, number]
   globalMin: number
   globalMax: number
@@ -14,14 +17,20 @@ export default function FilterBar({
   cities,
   selectedCities,
   onCitiesChange,
+  districts,
+  selectedDistricts,
+  onDistrictsChange,
   priceRange,
   globalMin,
   globalMax,
   onPriceRangeChange,
 }: Props) {
   const handleCitySelect = (e: React.ChangeEvent<HTMLSelectElement>) => {
-    const selected = Array.from(e.target.selectedOptions).map((o) => o.value)
-    onCitiesChange(selected)
+    onCitiesChange(Array.from(e.target.selectedOptions).map((o) => o.value))
+  }
+
+  const handleDistrictSelect = (e: React.ChangeEvent<HTMLSelectElement>) => {
+    onDistrictsChange(Array.from(e.target.selectedOptions).map((o) => o.value))
   }
 
   const handleMinChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -41,40 +50,27 @@ export default function FilterBar({
     <div className="border-b border-border bg-surface px-6 py-4 flex-shrink-0">
       <div className="flex gap-8 items-start flex-wrap">
 
-        {/* City filter */}
-        <div className="flex flex-col gap-2 min-w-[200px]">
-          <label className="font-mono text-xs tracking-widest uppercase text-muted">
-            City
-          </label>
-          <select
-            multiple
-            value={selectedCities}
-            onChange={handleCitySelect}
-            size={Math.min(cities.length, 5)}
-            className="bg-background border border-border text-text font-mono text-xs px-2 py-1 outline-none focus:border-accent min-w-[160px]"
-            style={{ scrollbarWidth: 'thin', scrollbarColor: '#1e1e1e #0a0a0a' }}
-          >
-            {cities.map((city) => (
-              <option
-                key={city}
-                value={city}
-                className="py-1 px-2"
-              >
-                {city}
-              </option>
-            ))}
-          </select>
-          {selectedCities.length > 0 && (
-            <button
-              onClick={() => onCitiesChange([])}
-              className="font-mono text-xs text-muted hover:text-accent text-left"
-            >
-              clear ({selectedCities.length})
-            </button>
-          )}
-        </div>
+        {/* City */}
+        <MultiSelect
+          label="City"
+          options={cities}
+          value={selectedCities}
+          onChange={handleCitySelect}
+          onClear={() => onCitiesChange([])}
+        />
 
-        {/* Price/m² range */}
+        {/* District — only shown when districts are available */}
+        {districts.length > 0 && (
+          <MultiSelect
+            label="District"
+            options={districts}
+            value={selectedDistricts}
+            onChange={handleDistrictSelect}
+            onClear={() => onDistrictsChange([])}
+          />
+        )}
+
+        {/* Price / m² range */}
         <div className="flex flex-col gap-2 flex-1 min-w-[280px] max-w-[480px]">
           <label className="font-mono text-xs tracking-widest uppercase text-muted">
             Price / m²
@@ -85,11 +81,8 @@ export default function FilterBar({
             <span>{formatCzkPerSqm(priceRange[1])}</span>
           </div>
 
-          {/* Dual range sliders */}
           <div className="relative flex items-center h-5">
-            {/* Track background */}
             <div className="absolute w-full h-px bg-border top-1/2 -translate-y-1/2" />
-            {/* Active range fill */}
             <div
               className="absolute h-px bg-accent top-1/2 -translate-y-1/2"
               style={{ left: `${minPct}%`, right: `${100 - maxPct}%` }}
@@ -123,6 +116,44 @@ export default function FilterBar({
         </div>
 
       </div>
+    </div>
+  )
+}
+
+interface MultiSelectProps {
+  label: string
+  options: string[]
+  value: string[]
+  onChange: (e: React.ChangeEvent<HTMLSelectElement>) => void
+  onClear: () => void
+}
+
+function MultiSelect({ label, options, value, onChange, onClear }: MultiSelectProps) {
+  return (
+    <div className="flex flex-col gap-2 min-w-[160px]">
+      <label className="font-mono text-xs tracking-widest uppercase text-muted">{label}</label>
+      <select
+        multiple
+        value={value}
+        onChange={onChange}
+        size={Math.min(options.length, 5)}
+        className="bg-background border border-border text-text font-mono text-xs px-2 py-1 outline-none focus:border-accent"
+        style={{ scrollbarWidth: 'thin', scrollbarColor: '#1e1e1e #0a0a0a' }}
+      >
+        {options.map((opt) => (
+          <option key={opt} value={opt}>
+            {opt}
+          </option>
+        ))}
+      </select>
+      {value.length > 0 && (
+        <button
+          onClick={onClear}
+          className="font-mono text-xs text-muted hover:text-accent text-left"
+        >
+          clear ({value.length})
+        </button>
+      )}
     </div>
   )
 }

@@ -21,13 +21,17 @@ export interface CitiesResponse {
   cities: string[]
 }
 
+export interface DistrictsResponse {
+  districts: string[]
+}
+
 export interface PriceRangeResponse {
   min_price_per_sqm: number
   max_price_per_sqm: number
-  quantiles: number[]
 }
 
 export interface FilterState {
   selectedCities: string[]
+  selectedDistricts: string[]
   pricePerSqmRange: [number, number]
 }

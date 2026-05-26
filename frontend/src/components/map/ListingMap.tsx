@@ -17,10 +17,32 @@ const MAP_STYLE = 'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.j
 
 interface Props {
   listings: ListingPoint[]
-  quantiles: number[]
 }
 
-export default function ListingMap({ listings, quantiles }: Props) {
+/**
+ * Computes [p20, p40, p60, p80] from the price_per_sqm values in the
+ * current listing set so the color scale always reflects the filtered
+ * distribution rather than a global average.
+ */
+function computeQuantiles(listings: ListingPoint[]): number[] {
+  const prices = listings
+    .map((l) => l.price_per_sqm)
+    .filter((p): p is number => p != null && p > 0)
+    .sort((a, b) => a - b)
+
+  if (prices.length < 5) return []
+
+  const pctile = (p: number) => {
+    const idx = (prices.length - 1) * p
+    const lo = Math.floor(idx)
+    const hi = Math.min(lo + 1, prices.length - 1)
+    return prices[lo] + (prices[hi] - prices[lo]) * (idx - lo)
+  }
+
+  return [pctile(0.2), pctile(0.4), pctile(0.6), pctile(0.8)]
+}
+
+export default function ListingMap({ listings }: Props) {
   const [popup, setPopup] = useState<ListingPoint | null>(null)
   const [cursor, setCursor] = useState('grab')
 
@@ -50,6 +72,9 @@ export default function ListingMap({ listings, quantiles }: Props) {
       })),
   }), [listings])
 
+  // Quantiles re-computed whenever the listing set changes — the color scale
+  // always calibrates to the current filtered distribution.
+  const quantiles = useMemo(() => computeQuantiles(listings), [listings])
   const circleColor = useMemo(() => buildColorExpression(quantiles), [quantiles])
 
   const handleClick = useCallback((e: MapLayerMouseEvent) => {

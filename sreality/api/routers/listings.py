@@ -10,6 +10,7 @@ router = APIRouter()
 @router.get("/", response_model=ListingsResponse)
 def get_listings(
     cities: list[str] = Query(default=[]),
+    districts: list[str] = Query(default=[]),
     min_ppsqm: Optional[float] = None,
     max_ppsqm: Optional[float] = None,
     conn=Depends(get_db),
@@ -24,6 +25,9 @@ def get_listings(
     if cities:
         conditions.append("city = ANY(%s)")
         params.append(cities)
+    if districts:
+        conditions.append("district = ANY(%s)")
+        params.append(districts)
     if min_ppsqm is not None:
         conditions.append("price_per_sqm >= %s")
         params.append(min_ppsqm)

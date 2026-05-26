@@ -1,7 +1,7 @@
 import uvicorn
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from sreality.api.routers import listings, cities, price_range
+from sreality.api.routers import listings, cities, districts, price_range
 
 app = FastAPI(title="Sreality API", version="1.0.0")
 
@@ -14,6 +14,7 @@ app.add_middleware(
 
 app.include_router(listings.router, prefix="/api/listings")
 app.include_router(cities.router, prefix="/api/cities")
+app.include_router(districts.router, prefix="/api/districts")
 app.include_router(price_range.router, prefix="/api/price-range")
 
 

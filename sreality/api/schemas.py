@@ -26,7 +26,10 @@ class CitiesResponse(BaseModel):
     cities: list[str]
 
 
+class DistrictsResponse(BaseModel):
+    districts: list[str]
+
+
 class PriceRangeResponse(BaseModel):
     min_price_per_sqm: float
     max_price_per_sqm: float
-    quantiles: list[float]  # [p20, p40, p60, p80] for map color scale
