@@ -1,0 +1,111 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  background-color: #0a0a0a;
+  color: #f0f0f0;
+}
+
+/* Range input reset and styling */
+input[type='range'] {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+  width: 100%;
+}
+
+input[type='range']::-webkit-slider-runnable-track {
+  height: 2px;
+  background: #1e1e1e;
+}
+
+input[type='range']::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  background: #39ff14;
+  margin-top: -6px;
+  border: none;
+  cursor: pointer;
+}
+
+input[type='range']::-moz-range-track {
+  height: 2px;
+  background: #1e1e1e;
+}
+
+input[type='range']::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  background: #39ff14;
+  border: none;
+  border-radius: 0;
+  cursor: pointer;
+}
+
+input[type='range']:focus {
+  outline: none;
+}
+
+input[type='range']:focus::-webkit-slider-thumb {
+  box-shadow: 0 0 0 2px #39ff1440;
+}
+
+/* MapLibre popup overrides */
+.maplibregl-popup-content {
+  background: transparent !important;
+  padding: 0 !important;
+  box-shadow: none !important;
+}
+
+.maplibregl-popup-tip {
+  border-top-color: #1e1e1e !important;
+  border-bottom-color: #1e1e1e !important;
+}
+
+.maplibregl-popup-close-button {
+  color: #4a4a4a !important;
+  font-size: 18px !important;
+  line-height: 1 !important;
+  right: 8px !important;
+  top: 6px !important;
+}
+
+.maplibregl-popup-close-button:hover {
+  color: #f0f0f0 !important;
+  background: transparent !important;
+}
+
+.maplibregl-ctrl-group {
+  background: #111111 !important;
+  border: 1px solid #1e1e1e !important;
+  border-radius: 0 !important;
+}
+
+.maplibregl-ctrl-group button {
+  background: #111111 !important;
+  color: #f0f0f0 !important;
+  border-bottom: 1px solid #1e1e1e !important;
+}
+
+.maplibregl-ctrl-group button:hover {
+  background: #1e1e1e !important;
+}
+
+.maplibregl-ctrl-icon {
+  filter: invert(1);
+}

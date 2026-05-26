@@ -177,11 +177,12 @@ def fetch_from_silver(conn) -> pd.DataFrame:
             s.company_name,
             s.date_added
         FROM s_listings_sale s
-        WHERE s.end_date IS NULL
-          AND NOT EXISTS (
-              SELECT 1 FROM g_district_stats g
-              WHERE g.snapshot_date = CURRENT_DATE
-          )
+        WHERE s.disposition IS NOT NULL
+        AND s.end_date IS NULL
+        AND NOT EXISTS (
+            SELECT 1 FROM g_district_stats g
+            WHERE g.snapshot_date = CURRENT_DATE
+                )
     """
     df = pd.read_sql(query, conn)
     logger.info("Fetched %d active sale silver rows for gold processing", len(df))

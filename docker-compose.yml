@@ -21,16 +21,26 @@ services:
     volumes:
       - ./pgadmin:/var/lib/pgadmin
 
-  dashboard:
+  api:
     build:
       context: .
-      dockerfile: Dockerfile.dashboard
+      dockerfile: Dockerfile.api
     restart: always
     env_file:
       - .env
     environment:
       POSTGRES_HOST: db
     ports:
-      - "8050:8050"
+      - "8000:8000"
     depends_on:
       - db
+
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+    restart: always
+    ports:
+      - "3000:80"
+    depends_on:
+      - api
