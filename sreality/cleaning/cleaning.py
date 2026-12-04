@@ -54,7 +54,7 @@ def remove_price_outliers(df: pd.DataFrame) -> pd.DataFrame:
     Filtering is done per listing_type so that Pronájem (rental) and
     Prodej (sale) price distributions are evaluated independently.
     """
-    valid = df["price"].notna() & (df["price"] > 0)
+    valid = df["price"].notna() & (df["price"] > 1)
     before = len(df)
     drop_idx: list = []
 

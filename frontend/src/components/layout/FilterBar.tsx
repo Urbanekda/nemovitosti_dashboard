@@ -128,7 +128,7 @@ interface MultiSelectProps {
   onClear: () => void
 }
 
-function MultiSelect({ label, options, value, onChange, onClear }: MultiSelectProps) {
+export function MultiSelect({ label, options, value, onChange, onClear }: MultiSelectProps) {
   return (
     <div className="flex flex-col gap-2 min-w-[160px]">
       <label className="font-mono text-xs tracking-widest uppercase text-muted">{label}</label>

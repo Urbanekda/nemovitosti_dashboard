@@ -143,12 +143,34 @@ def create_gold_tables(conn) -> None:
             PRIMARY KEY (hash_id, snapshot_date)
         )
         """,
+        # 9. Value scores: composite 0-100 opportunity score per listing
+        """
+        CREATE TABLE IF NOT EXISTS g_value_scores (
+            hash_id             BIGINT  NOT NULL,
+            city                TEXT,
+            district            TEXT,
+            disposition         TEXT,
+            size_m2             INTEGER,
+            price               NUMERIC,
+            price_per_sqm       NUMERIC,
+            listing_url         TEXT,
+            days_on_market      INTEGER,
+            price_score         NUMERIC,
+            nearby_score        NUMERIC,
+            trend_score         NUMERIC,
+            freshness_score     NUMERIC,
+            disposition_score   NUMERIC,
+            value_score         NUMERIC,
+            snapshot_date       DATE    NOT NULL,
+            PRIMARY KEY (hash_id, snapshot_date)
+        )
+        """,
     ]
     with conn.cursor() as cur:
         for ddl in ddl_statements:
             cur.execute(ddl)
     conn.commit()
-    logger.info("Gold tables created/verified (8 tables)")
+    logger.info("Gold tables created/verified (9 tables)")
 
 
 # --------------------------------------------------------------------------- #
@@ -414,6 +436,176 @@ def transform_best_deals(df: pd.DataFrame, snapshot_date: date) -> pd.DataFrame:
     return result
 
 
+_DISPOSITION_SCORES = {
+    "3+kk": 100, "2+kk": 90, "4+kk": 80, "3+1": 75, "2+1": 70,
+    "4+1": 65, "1+kk": 60, "1+1": 55, "5+kk": 45, "5+1": 40,
+    "6+": 30, "atypický": 20,
+}
+_DISPOSITION_DEFAULT = 50
+
+_SCORE_WEIGHTS = {
+    "price_score": 0.40,
+    "nearby_score": 0.20,
+    "trend_score": 0.20,
+    "freshness_score": 0.15,
+    "disposition_score": 0.05,
+}
+
+
+def transform_value_scores(df: pd.DataFrame, snapshot_date: date, conn) -> pd.DataFrame:
+    """Composite 0-100 opportunity score for each active sale listing.
+
+    Sub-scores:
+      price_score (40%)  — percentile rank within district, inverted
+      nearby_score (20%) — discount vs GPS-nearest 20 listings median
+      trend_score (20%)  — district price trend vs previous snapshot
+      freshness_score (15%) — linear decay from date_added, 0 at 90 days
+      disposition_score (5%) — Czech market desirability of room config
+    """
+    import numpy as np
+
+    base = _district_df(df)
+    work = base[
+        base["price"].notna() & (base["price"] > 0) &
+        base["size"].notna() & (base["size"] > 0)
+    ].copy()
+
+    if work.empty:
+        logger.info("Value scores: no eligible listings")
+        return pd.DataFrame()
+
+    work["price_per_sqm"] = work["price"] / work["size"]
+
+    # days_on_market
+    work["days_on_market"] = (
+        pd.Timestamp(snapshot_date) - pd.to_datetime(work["date_added"])
+    ).dt.days.clip(lower=0)
+
+    # --- price_score ---
+    work["price_rank"] = work.groupby(["city", "district"])["price_per_sqm"].rank(
+        pct=True, ascending=True
+    )
+    work["price_score"] = ((1.0 - work["price_rank"]) * 100.0).round(2)
+
+    # --- nearby_score (haversine KNN, numpy only) ---
+    gps_mask = work["gps_lat"].notna() & work["gps_lon"].notna() & work["price_per_sqm"].notna()
+    gps_df = work[gps_mask].copy()
+
+    if len(gps_df) > 1:
+        lats = np.radians(gps_df["gps_lat"].values)
+        lons = np.radians(gps_df["gps_lon"].values)
+        dlat = lats[:, None] - lats[None, :]
+        dlon = lons[:, None] - lons[None, :]
+        a = (np.sin(dlat / 2) ** 2
+             + np.cos(lats[:, None]) * np.cos(lats[None, :]) * np.sin(dlon / 2) ** 2)
+        dist = 2.0 * np.arcsin(np.sqrt(np.clip(a, 0, 1)))  # radians (proportional)
+        k = min(20, len(gps_df) - 1)
+        ppsqm = gps_df["price_per_sqm"].values
+        nearby_scores = []
+        for i in range(len(gps_df)):
+            neighbours = np.argpartition(dist[i], k + 1)[:k + 1]
+            neighbours = neighbours[neighbours != i][:k]
+            med = float(np.median(ppsqm[neighbours]))
+            if med > 0:
+                pct_discount = (med - ppsqm[i]) / med
+                score = max(0.0, min(100.0, (pct_discount + 1.0) * 50.0))
+            else:
+                score = 50.0
+            nearby_scores.append(round(score, 2))
+        gps_df = gps_df.copy()
+        gps_df["nearby_score"] = nearby_scores
+        work = work.merge(gps_df[["hash_id", "nearby_score"]], on="hash_id", how="left")
+    else:
+        work["nearby_score"] = None
+
+    # --- trend_score (requires historical district medians) ---
+    try:
+        hist_df = pd.read_sql(
+            """
+            SELECT city, district, listing_type, median_price_per_sqm, snapshot_date
+            FROM g_district_price_per_sqm
+            WHERE listing_type = 'Prodej' AND snapshot_date < %s
+            ORDER BY snapshot_date DESC
+            LIMIT 1000
+            """,
+            conn,
+            params=[snapshot_date],
+        )
+    except Exception:
+        hist_df = pd.DataFrame()
+
+    if hist_df.empty:
+        work["trend_score"] = 50.0
+    else:
+        latest_hist = (
+            hist_df.sort_values("snapshot_date", ascending=False)
+            .groupby(["city", "district"])
+            .first()
+            .reset_index()[["city", "district", "median_price_per_sqm"]]
+            .rename(columns={"median_price_per_sqm": "hist_median"})
+        )
+        today_med = (
+            work.groupby(["city", "district"])["price_per_sqm"]
+            .median()
+            .reset_index()
+            .rename(columns={"price_per_sqm": "today_median"})
+        )
+        trend_df = today_med.merge(latest_hist, on=["city", "district"], how="left")
+
+        def _trend(row):
+            if pd.isna(row["hist_median"]) or row["hist_median"] <= 0:
+                return 50.0
+            pct = (row["today_median"] - row["hist_median"]) / row["hist_median"]
+            clamped = max(-0.20, min(0.20, pct))
+            return round((clamped + 0.20) / 0.40 * 100.0, 2)
+
+        trend_df["trend_score"] = trend_df.apply(_trend, axis=1)
+        work = work.merge(
+            trend_df[["city", "district", "trend_score"]], on=["city", "district"], how="left"
+        )
+        work["trend_score"] = work["trend_score"].fillna(50.0)
+
+    # --- freshness_score ---
+    work["freshness_score"] = (
+        (1.0 - (work["days_on_market"].clip(upper=90) / 90.0)) * 100.0
+    ).round(2)
+    work["freshness_score"] = work["freshness_score"].fillna(50.0)
+
+    # --- disposition_score ---
+    work["disposition_score"] = (
+        work["disposition"].map(_DISPOSITION_SCORES).fillna(_DISPOSITION_DEFAULT)
+    )
+
+    # --- composite value_score (renormalize if nearby_score is null) ---
+    def _composite(row):
+        total_w = 0.0
+        total_v = 0.0
+        for col, w in _SCORE_WEIGHTS.items():
+            v = row[col]
+            if pd.notna(v):
+                total_v += v * w
+                total_w += w
+        if total_w == 0:
+            return None
+        return round(total_v / total_w, 2)
+
+    work["value_score"] = work.apply(_composite, axis=1)
+
+    result = work[[
+        "hash_id", "city", "district", "disposition", "size",
+        "price", "price_per_sqm", "listing_url", "days_on_market",
+        "price_score", "nearby_score", "trend_score",
+        "freshness_score", "disposition_score", "value_score",
+    ]].copy()
+    result = result.rename(columns={"size": "size_m2"})
+    result["size_m2"] = result["size_m2"].astype("Int64")
+    result["days_on_market"] = result["days_on_market"].astype("Int64")
+    result["snapshot_date"] = snapshot_date
+    result = result.sort_values("value_score", ascending=False, na_position="last")
+    logger.info("Value scores: %d listings scored", len(result))
+    return result
+
+
 # --------------------------------------------------------------------------- #
 # Write to gold
 # --------------------------------------------------------------------------- #
@@ -539,6 +731,12 @@ def main() -> None:
         upsert_table(
             transform_best_deals(df, snapshot_date),
             "g_best_deals",
+            ["hash_id", "snapshot_date"],
+            conn,
+        )
+        upsert_table(
+            transform_value_scores(df, snapshot_date, conn),
+            "g_value_scores",
             ["hash_id", "snapshot_date"],
             conn,
         )

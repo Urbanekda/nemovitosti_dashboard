@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-A data application that ingests real-estate data from a major czech marketplace (sreality.cz), conducts transformations and displays interactive real-time plotly dashboard.
+A data application that ingests real-estate data from a major czech marketplace (sreality.cz), conducts transformations, and displays an interactive React dashboard.
 
 ## Data Flow
 
@@ -44,6 +44,12 @@ scrapy crawl sreality                              # 1. Scrape → bronze table
 cd frontend && npm run dev   # Vite on :5173, proxies /api/* to :8000
 ```
 
+### Frontend type-check and build
+```bash
+cd frontend && npx tsc --noEmit   # type-check only
+cd frontend && npm run build      # tsc + vite build → dist/
+```
+
 ### Production (Docker)
 ```bash
 docker-compose build api frontend
@@ -67,9 +73,14 @@ All layers use SCD2: `end_date IS NULL` means the record is currently active; ex
 - `sreality/spiders/sreality_spider.py` — Scrapy spider hitting the public API (`/api/cs/v2/estates`). Splits scraping into 15 category×type combos to bypass the API's ~60-page limit.
 - `sreality/pipelines.py` — Scrapy item pipelines: `ValidationPipeline` → `CountVerificationPipeline` → `PostgreSQLPipeline` (default). Switch pipelines in `sreality/settings.py → ITEM_PIPELINES`.
 - `sreality/data_pipelines/silver.py` — Incremental bronze→silver transform. Fetches only rows with `action='new'` (not yet in silver) or `action='expire'` (bronze expired today). Splits into `s_listings_sale` (Prodej) and `s_listings_rental` (Pronájem). Applies DQ checks and IQR price outlier removal.
-- `sreality/data_pipelines/gold.py` — Builds 8 gold tables from the active sale silver records. Idempotent: re-running on the same day updates rather than duplicates today's snapshot.
-- `sreality/api/` — FastAPI backend. Three GET endpoints: `/api/listings` (SQL-filtered rows from `g_map_data`), `/api/cities`, `/api/price-range` (includes P20–P80 quantiles via PostgreSQL `PERCENTILE_CONT` for map color scale). No pandas — all filtering is parameterized SQL.
-- `frontend/` — React + TypeScript + Vite + Tailwind CSS dashboard. Map: react-map-gl + MapLibre GL with CartoDB Dark Matter basemap; circle color is a MapLibre `step` expression on `price_per_sqm` (GPU-rendered). Histogram: Recharts BarChart with manual 40-bin bucketing.
+- `sreality/data_pipelines/gold.py` — Builds 8 gold tables from active sale silver records only (`s_listings_sale`; rental is not included in gold). Idempotent: re-running on the same day updates rather than duplicates today's snapshot.
+- `sreality/scheduler.py` — APScheduler wrapper that runs the full pipeline on a 1-hour interval (30 s startup delay for the DB container). Runs as a separate Docker service (`Dockerfile.scheduler`).
+- `sreality/api/` — FastAPI backend with four routers: `/api/listings` (SQL-filtered rows from `g_map_data`), `/api/cities`, `/api/districts` (filtered by cities when provided), `/api/price-range` (global min/max of `price_per_sqm`). No pandas — all filtering is parameterized SQL.
+- `frontend/` — React 18 + TypeScript + Vite + Tailwind CSS dashboard.
+  - `src/api/` — `client.ts` (typed `apiFetch` wrapper), `queries.ts` (TanStack Query query functions and cache keys).
+  - `src/hooks/` — `useFilterState` manages filter state and debounces the price slider (350 ms) to avoid per-pixel API calls; `useListings` wraps the listings query with filter deps.
+  - `src/components/map/` — `ListingMap` renders listings as a GeoJSON `circle` layer via react-map-gl + MapLibre GL (CartoDB Dark Matter basemap). `priceColorScale.ts` computes P20/P40/P60/P80 quantiles from the current filtered set to build a MapLibre `step` color expression; the scale is therefore relative to the filtered view, not global.
+  - `src/components/histogram/` — `PriceHistogram` uses Recharts with manual 40-bin bucketing on `price_per_sqm`.
 - `sreality/cleaning/cleaning.py` — `run_dq_checks` (null audit + dedup assertion) and `remove_price_outliers` (IQR per listing_type).
 - `sreality/helpers/helpers.py` — `get_connection()`, DDL helpers for silver tables, and `fetch_incremental()` SQL.
 

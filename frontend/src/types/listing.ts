@@ -35,3 +35,43 @@ export interface FilterState {
   selectedDistricts: string[]
   pricePerSqmRange: [number, number]
 }
+
+export type Page = 'market' | 'opportunities'
+
+export interface PipelineStatus {
+  status: 'idle' | 'running' | 'done' | 'error'
+  started_at: string | null
+  finished_at: string | null
+  error: string | null
+}
+
+export interface OpportunityItem {
+  hash_id: number
+  city: string | null
+  district: string | null
+  disposition: string | null
+  size_m2: number | null
+  price: number | null
+  price_per_sqm: number | null
+  listing_url: string | null
+  days_on_market: number | null
+  price_score: number | null
+  nearby_score: number | null
+  trend_score: number | null
+  freshness_score: number | null
+  disposition_score: number | null
+  value_score: number | null
+}
+
+export interface OpportunitiesResponse {
+  items: OpportunityItem[]
+  snapshot_date: string
+}
+
+export interface OpportunityFilters {
+  selectedCities: string[]
+  selectedDistricts: string[]
+  minScore: number
+  selectedDispositions: string[]
+  maxDaysOnMarket: number | null
+}

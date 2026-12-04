@@ -7,9 +7,8 @@ Steps:
     3. Gold    — python -m sreality.gold
 
 Run from the project root:
-    python -m sreality.orchestration
+    python -m sreality.data_pipelines.orchestration
 """
-
 import logging
 import subprocess
 import sys
@@ -20,8 +19,8 @@ logger = logging.getLogger(__name__)
 def run_pipeline() -> None:
     steps = [
         (["scrapy", "crawl", "sreality"], "Scraping"),
-        ([sys.executable, "-m", "sreality.silver"], "Silver transform"),
-        ([sys.executable, "-m", "sreality.gold"], "Gold transform"),
+        ([sys.executable, "-m", "sreality.data_pipelines.silver"], "Silver transform"),
+        ([sys.executable, "-m", "sreality.data_pipelines.gold"], "Gold transform"),
     ]
     for cmd, label in steps:
         logger.info("Starting: %s", label)

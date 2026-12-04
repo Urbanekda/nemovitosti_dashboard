@@ -4,6 +4,9 @@ import type {
   DistrictsResponse,
   FilterState,
   ListingsResponse,
+  OpportunitiesResponse,
+  OpportunityFilters,
+  PipelineStatus,
   PriceRangeResponse,
 } from '../types/listing'
 
@@ -36,5 +39,33 @@ export function fetchListings(filters: FilterState): Promise<ListingsResponse> {
     districts: selectedDistricts.length > 0 ? selectedDistricts : undefined,
     min_ppsqm: pricePerSqmRange[0] > 0 ? pricePerSqmRange[0] : undefined,
     max_ppsqm: pricePerSqmRange[1] < Infinity ? pricePerSqmRange[1] : undefined,
+  })
+}
+
+export const opportunitiesQueryKey = (filters: OpportunityFilters) =>
+  ['opportunities', filters] as const
+
+export const pipelineStatusQueryKey = () => ['pipeline-status'] as const
+
+export function fetchPipelineStatus(): Promise<PipelineStatus> {
+  return apiFetch<PipelineStatus>('/api/pipeline/status')
+}
+
+export function triggerPipelineRun(): Promise<PipelineStatus> {
+  return fetch('/api/pipeline/run', { method: 'POST' }).then((r) => {
+    if (!r.ok) throw new Error(`Pipeline trigger failed: ${r.status}`)
+    return r.json() as Promise<PipelineStatus>
+  })
+}
+
+export function fetchOpportunities(filters: OpportunityFilters): Promise<OpportunitiesResponse> {
+  const { selectedCities, selectedDistricts, minScore, selectedDispositions, maxDaysOnMarket } =
+    filters
+  return apiFetch<OpportunitiesResponse>('/api/opportunities/', {
+    cities: selectedCities.length > 0 ? selectedCities : undefined,
+    districts: selectedDistricts.length > 0 ? selectedDistricts : undefined,
+    min_score: minScore > 0 ? minScore : undefined,
+    dispositions: selectedDispositions.length > 0 ? selectedDispositions : undefined,
+    max_days_on_market: maxDaysOnMarket ?? undefined,
   })
 }
